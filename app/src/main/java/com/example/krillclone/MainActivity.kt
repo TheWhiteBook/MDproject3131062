@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val category: String,
         val question: String,
         val options: List<String>,
+        val optionPoints: List<Int>,
         val correctIndex: Int,
         val hint: String
     )
@@ -45,6 +46,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private val colorTextMuted = Color.parseColor("#4F6D6A")
     private val colorWhite = Color.parseColor("#FFFFFF")
     private val colorCorrectGreen = Color.parseColor("#1B5E20")
+    private val colorNearOrange = Color.parseColor("#E65100")
     private val colorWrongRed = Color.parseColor("#B71C1C")
 
     // Sensor fields for 3D accelerometer shake-to-hint
@@ -55,21 +57,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var shakeDelta = 0.0f
     private var lastShakeTime = 0L
 
-    // Game & Score state
-    private val questions: List<TriviaQuestion> = listOf(
+    // Pool of 20 questions; 5 are chosen randomly each round
+    private val questionsPerRound = 5
+
+    private val questionPool: List<TriviaQuestion> = listOf(
         TriviaQuestion(
             "Science",
             "Which planet in our solar system has the most moons?",
             listOf("Jupiter", "Saturn", "Mars", "Neptune"),
+            listOf(85, 100, 20, 60),
             1,
-            "Hint: It is famous for its prominent ring system."
+            "Hint: It is famous for its wide ring system."
         ),
         TriviaQuestion(
             "Geography",
             "What is the smallest independent country in the world by area?",
             listOf("Monaco", "San Marino", "Vatican City", "Liechtenstein"),
+            listOf(75, 50, 100, 30),
             2,
-            "Hint: It is completely enclosed within Rome, Italy."
+            "Hint: It sits inside Rome, Italy."
         ),
         TriviaQuestion(
             "Computing",
@@ -80,34 +86,39 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 "Hyperlink Transmission Tool Protocol",
                 "Host Transfer Terminal Program"
             ),
+            listOf(100, 45, 70, 20),
             0,
-            "Hint: The first two words describe linked web documents."
+            "Hint: It starts with HyperText and ends with Protocol."
         ),
         TriviaQuestion(
             "Marine Life",
             "What do Antarctic krill primarily feed on?",
             listOf("Small fish", "Phytoplankton", "Sea sponges", "Kelp holdfasts"),
+            listOf(30, 100, 55, 65),
             1,
-            "Hint: Microscopic marine algae drifting near the surface."
+            "Hint: Microscopic drifting marine algae."
         ),
         TriviaQuestion(
             "History",
             "In which year did humans first land on the Moon?",
             listOf("1965", "1969", "1972", "1975"),
+            listOf(60, 100, 75, 35),
             1,
-            "Hint: Apollo 11 touched down in the late 1960s."
+            "Hint: Apollo 11 landed in the late 1960s."
         ),
         TriviaQuestion(
             "Mathematics",
-            "What is the value of 12 squared (12²)?",
+            "What is the value of 12 squared (12 x 12)?",
             listOf("124", "144", "132", "156"),
+            listOf(70, 100, 80, 50),
             1,
-            "Hint: Multiply 12 by 10, then add 12 times 2."
+            "Hint: 12 x 10 plus 12 x 2."
         ),
         TriviaQuestion(
             "Literature",
             "Who wrote the novel '1984'?",
             listOf("Aldous Huxley", "George Orwell", "Ray Bradbury", "H.G. Wells"),
+            listOf(75, 100, 65, 40),
             1,
             "Hint: His real name was Eric Arthur Blair."
         ),
@@ -115,42 +126,112 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             "Chemistry",
             "What chemical symbol represents gold on the periodic table?",
             listOf("Go", "Gd", "Au", "Ag"),
+            listOf(40, 55, 100, 70),
             2,
-            "Hint: It comes from the Latin word 'aurum'."
+            "Hint: Comes from the Latin word 'aurum'."
         ),
         TriviaQuestion(
             "Android Dev",
             "Which component is used to persist small key-value pairs locally?",
             listOf("ContentProvider", "SharedPreferences", "BroadcastReceiver", "WorkManager"),
+            listOf(45, 100, 35, 50),
             1,
-            "Hint: Commonly used for settings, flags, and high scores."
+            "Hint: Commonly used for flags, settings, and scores."
         ),
         TriviaQuestion(
             "World Landmarks",
             "In which city is the Acropolis located?",
             listOf("Rome", "Cairo", "Athens", "Istanbul"),
+            listOf(55, 30, 100, 45),
             2,
-            "Hint: Capital city of Greece."
+            "Hint: The capital city of Greece."
         ),
         TriviaQuestion(
             "Music",
             "How many semitones are in a standard musical octave?",
             listOf("8", "10", "12", "14"),
+            listOf(65, 80, 100, 55),
             2,
-            "Hint: Count all black and white keys from C to the next C on a piano."
+            "Hint: Count all 12 keys from C to the next C."
         ),
         TriviaQuestion(
             "Nature",
             "Which tree species is known for its distinctive white papery bark?",
             listOf("Oak", "Birch", "Cedar", "Mahogany"),
+            listOf(40, 100, 50, 25),
             1,
-            "Hint: Often found in cool northern forests."
+            "Hint: Common across cool northern forests."
+        ),
+        TriviaQuestion(
+            "Geography",
+            "Which river is traditionally cited as the longest in Africa?",
+            listOf("Congo River", "Nile River", "Zambezi River", "Niger River"),
+            listOf(75, 100, 45, 65),
+            1,
+            "Hint: Flows northward into the Mediterranean Sea."
+        ),
+        TriviaQuestion(
+            "Science",
+            "What is the freezing point of pure water at standard pressure in Celsius?",
+            listOf("-10 C", "0 C", "32 C", "4 C"),
+            listOf(35, 100, 60, 70),
+            1,
+            "Hint: 32 F equals this value on the Celsius scale."
+        ),
+        TriviaQuestion(
+            "Astronomy",
+            "Which planet is closest to the Sun?",
+            listOf("Venus", "Mercury", "Mars", "Earth"),
+            listOf(75, 100, 45, 60),
+            1,
+            "Hint: Smallest planet in the solar system."
+        ),
+        TriviaQuestion(
+            "Computing",
+            "How many bits make up one standard byte?",
+            listOf("4", "8", "16", "32"),
+            listOf(65, 100, 70, 35),
+            1,
+            "Hint: Half of a 16-bit word."
+        ),
+        TriviaQuestion(
+            "Biology",
+            "Which organ in the human body pumps blood throughout circulation?",
+            listOf("Lungs", "Heart", "Liver", "Kidneys"),
+            listOf(45, 100, 35, 30),
+            1,
+            "Hint: Located slightly left of center in the chest."
+        ),
+        TriviaQuestion(
+            "Geography",
+            "What is the capital city of Japan?",
+            listOf("Kyoto", "Osaka", "Tokyo", "Sapporo"),
+            listOf(70, 60, 100, 30),
+            2,
+            "Hint: Formerly known as Edo."
+        ),
+        TriviaQuestion(
+            "Mathematics",
+            "What is the square root of 81?",
+            listOf("7", "9", "11", "13"),
+            listOf(70, 100, 65, 40),
+            1,
+            "Hint: A single-digit odd number."
+        ),
+        TriviaQuestion(
+            "History",
+            "Which ancient civilization built Machu Picchu?",
+            listOf("Aztec", "Maya", "Inca", "Olmec"),
+            listOf(65, 70, 100, 40),
+            2,
+            "Hint: High in the Andes mountains of Peru."
         )
     )
 
     private var sessionQuestions: List<TriviaQuestion> = emptyList()
     private var currentQuestionIndex = 0
     private var currentScore = 0
+    private var roundCorrectCount = 0
     private var bestScore = 0
     private var totalCorrectAnswers = 0
     private var gamesPlayed = 0
@@ -173,7 +254,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        // Support optional explicit intent screen extra if launched from another screen/component
         val targetScreen = intent.getStringExtra("target_screen") ?: "MENU"
         when (targetScreen) {
             "GAME" -> startNewGameSession()
@@ -212,13 +292,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             lastShakeTime = now
             val activeQuestion = sessionQuestions.getOrNull(currentQuestionIndex)
             val message = activeQuestion?.hint
-                ?: "Shake detected! Jump into Play Trivia and shake for a question hint."
+                ?: "Shake detected! Start a round to get a hint for your current question."
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-        // No-op for standard UI sensor listener
+        // No-op
     }
 
     // --- SharedPreferences Persistence ---
@@ -255,16 +335,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             .apply()
     }
 
-    // --- Screen 1: Teal & Orange Menu ---
+    // --- Screen 1: Main Menu ---
     private fun showMenuScreen() {
         clearDynamicViews()
 
         val root = createScreenContainer()
 
-        // Hero Banner Card (Teal + Orange accent)
         val heroCard = createCardLayout(colorTealDark, colorOrangeBright, dp(22))
         val badge = TextView(this).apply {
-            text = "MILESTONE 2 • 12 QUESTIONS"
+            text = "5 RANDOM PER ROUND"
             setTextColor(colorOrangeLight)
             textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
@@ -276,19 +355,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(colorWhite)
             textSize = 28f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(10), 0, dp(4))
-        }
-        val subtitle = TextView(this).apply {
-            text = "Teal & Orange Edition • Shake device during play for a hint!"
-            setTextColor(colorTealLight)
-            textSize = 14f
+            setPadding(0, dp(10), 0, 0)
         }
         heroCard.addView(badge)
         heroCard.addView(title)
-        heroCard.addView(subtitle)
         root.addView(heroCard)
 
-        // Score Summary Strip
         val scoreCard = createCardLayout(colorTealLight, colorTealSoftBorder, dp(16))
         val scoreTitle = TextView(this).apply {
             text = "YOUR SCOREBOARD"
@@ -307,9 +379,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         scoreCard.addView(scoreValue)
         root.addView(scoreCard)
 
-        // Primary Action: Play Game (Orange CTA)
         val playBtn = createActionButton(
-            label = "PLAY TRIVIA (${questions.size} QUESTIONS)",
+            label = "PLAY TRIVIA",
             bgColor = colorOrangePrimary,
             textColor = colorWhite
         ).apply {
@@ -317,7 +388,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(playBtn)
 
-        // Secondary Action: Score Ledger (Teal)
         val ledgerBtn = createActionButton(
             label = "SCORE LEDGER & STATS",
             bgColor = colorTealPrimary,
@@ -327,9 +397,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(ledgerBtn)
 
-        // Implicit Intent Action: Share Score
         val shareBtn = createOutlinedButton(
-            label = "SHARE BEST SCORE (INTENT)",
+            label = "SHARE BEST SCORE",
             strokeColor = colorOrangePrimary,
             textColor = colorOrangePrimary,
             bgColor = colorOrangeLight
@@ -338,9 +407,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(shareBtn)
 
-        // Explicit Intent Action: Relaunch / Refresh Activity
         val refreshBtn = createOutlinedButton(
-            label = "RELAUNCH ACTIVITY (EXPLICIT INTENT)",
+            label = "RELAUNCH ACTIVITY",
             strokeColor = colorTealPrimary,
             textColor = colorTealDark,
             bgColor = colorWhite
@@ -358,11 +426,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(wrapInScrollView(root))
     }
 
-    // --- Screen 2: Trivia Game with Live Score ---
+    // --- Screen 2: Trivia Game (5 Random Questions, 10-100 Closeness Score) ---
     private fun startNewGameSession() {
-        sessionQuestions = questions.shuffled()
+        sessionQuestions = questionPool.shuffled().take(questionsPerRound)
         currentQuestionIndex = 0
         currentScore = 0
+        roundCorrectCount = 0
         isAnsweringLocked = false
         showGameScreen()
         renderCurrentQuestion()
@@ -372,7 +441,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         clearDynamicViews()
         val root = createScreenContainer()
 
-        // Top Bar: Back to Menu + Live Score Pill
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -383,7 +451,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         val menuBtn = Button(this).apply {
-            text = "← Menu"
+            text = "<- Menu"
             setTextColor(colorTealDark)
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
@@ -410,7 +478,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         topBar.addView(scorePill)
         root.addView(topBar)
 
-        // Question Card
         val qCard = createCardLayout(colorWhite, colorTealPrimary, dp(18))
 
         val counterTv = TextView(this).apply {
@@ -436,20 +503,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         questionTextView = qTv
 
-        val hintTip = TextView(this).apply {
-            text = "Tip: Shake phone for a hint"
-            textSize = 12f
-            setTextColor(colorTealPrimary)
-            setPadding(0, dp(10), 0, 0)
-        }
-
         qCard.addView(counterTv)
         qCard.addView(catBadge)
         qCard.addView(qTv)
-        qCard.addView(hintTip)
         root.addView(qCard)
 
-        // Answer Option Buttons
         val createdButtons = mutableListOf<Button>()
         for (i in 0 until 4) {
             val btn = Button(this).apply {
@@ -469,7 +527,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         optionButtons = createdButtons
 
-        // Feedback banner
         val feedbackTv = TextView(this).apply {
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
@@ -479,9 +536,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         feedbackTextView = feedbackTv
         root.addView(feedbackTv)
 
-        // Next / Finish Button
         val nextBtn = createActionButton(
-            label = "NEXT QUESTION →",
+            label = "NEXT QUESTION ->",
             bgColor = colorTealPrimary,
             textColor = colorWhite
         ).apply {
@@ -515,7 +571,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         nextButton?.text = if (currentQuestionIndex == sessionQuestions.size - 1) {
             "SEE FINAL SCORE"
         } else {
-            "NEXT QUESTION →"
+            "NEXT QUESTION ->"
         }
 
         optionButtons.forEachIndexed { idx, btn ->
@@ -531,29 +587,42 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         isAnsweringLocked = true
 
         val q = sessionQuestions[currentQuestionIndex]
-        val isCorrect = selectedIndex == q.correctIndex
+        val isExact = selectedIndex == q.correctIndex
+        val rawPoints = q.optionPoints.getOrElse(selectedIndex) { if (isExact) 100 else 10 }
+        val earnedPoints = rawPoints.coerceIn(10, 100)
+
+        currentScore += earnedPoints
+        if (isExact) {
+            roundCorrectCount += 1
+        }
+        liveScoreText?.text = "SCORE: $currentScore"
 
         optionButtons.forEach { it.isEnabled = false }
 
-        if (isCorrect) {
-            currentScore += 10
-            liveScoreText?.text = "SCORE: $currentScore"
-            optionButtons[selectedIndex].background =
-                createCardDrawable(Color.parseColor("#E8F5E9"), colorCorrectGreen, dp(12))
-            optionButtons[selectedIndex].setTextColor(colorCorrectGreen)
-            feedbackTextView?.text = "Correct! +10 points"
+        optionButtons[q.correctIndex].background =
+            createCardDrawable(Color.parseColor("#E8F5E9"), colorCorrectGreen, dp(12))
+        optionButtons[q.correctIndex].setTextColor(colorCorrectGreen)
+
+        if (isExact) {
+            feedbackTextView?.text = "Spot on! +$earnedPoints pts"
             feedbackTextView?.setTextColor(colorCorrectGreen)
         } else {
+            val isClose = earnedPoints >= 60
+            val highlightBg = if (isClose) colorOrangeLight else Color.parseColor("#FFEBEE")
+            val highlightFg = if (isClose) colorNearOrange else colorWrongRed
+
             optionButtons[selectedIndex].background =
-                createCardDrawable(Color.parseColor("#FFEBEE"), colorWrongRed, dp(12))
-            optionButtons[selectedIndex].setTextColor(colorWrongRed)
+                createCardDrawable(highlightBg, highlightFg, dp(12))
+            optionButtons[selectedIndex].setTextColor(highlightFg)
 
-            optionButtons[q.correctIndex].background =
-                createCardDrawable(Color.parseColor("#E8F5E9"), colorCorrectGreen, dp(12))
-            optionButtons[q.correctIndex].setTextColor(colorCorrectGreen)
-
-            feedbackTextView?.text = "Not quite! Correct answer: ${q.options[q.correctIndex]}"
-            feedbackTextView?.setTextColor(colorWrongRed)
+            val closenessLabel = when {
+                earnedPoints >= 70 -> "Close answer"
+                earnedPoints >= 40 -> "Somewhat close"
+                else -> "Far off"
+            }
+            feedbackTextView?.text =
+                "$closenessLabel (+$earnedPoints pts) - Exact answer: ${q.options[q.correctIndex]}"
+            feedbackTextView?.setTextColor(highlightFg)
         }
 
         feedbackTextView?.visibility = View.VISIBLE
@@ -563,9 +632,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private fun showRoundSummaryScreen() {
         clearDynamicViews()
 
-        val correctCount = currentScore / 10
-        val maxPossibleScore = sessionQuestions.size * 10
-        saveGameResult(currentScore, correctCount)
+        val maxPossibleScore = sessionQuestions.size * 100
+        saveGameResult(currentScore, roundCorrectCount)
 
         val root = createScreenContainer()
 
@@ -584,7 +652,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setPadding(0, dp(6), 0, dp(4))
         }
         val detailTv = TextView(this).apply {
-            text = "Answered $correctCount of ${sessionQuestions.size} correctly • Best: $bestScore pts"
+            text = "Exact: $roundCorrectCount of ${sessionQuestions.size} - Best: $bestScore pts"
             setTextColor(colorTealLight)
             textSize = 14f
         }
@@ -646,9 +714,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val ledgerCard = createCardLayout(colorTealLight, colorTealPrimary, dp(18))
         val rows = listOf(
             "All-Time Best Score" to "$bestScore points",
-            "Total Correct Answers" to "$totalCorrectAnswers",
+            "Total Exact Answers" to "$totalCorrectAnswers",
             "Completed Rounds" to "$gamesPlayed",
-            "Question Bank Size" to "${questions.size} questions"
+            "Question Pool Size" to "${questionPool.size} questions (${questionsPerRound} per round)"
         )
         rows.forEachIndexed { index, (label, value) ->
             val rowView = TextView(this).apply {
@@ -691,7 +759,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     // --- Implicit Intent Helper ---
     private fun shareScoreImplicitIntent(scoreToShare: Int = bestScore) {
         val shareText =
-            "I scored $scoreToShare points in KrillClone Trivia (Best: $bestScore pts across ${questions.size} questions)!"
+            "I scored $scoreToShare points in KrillClone Trivia (Best: $bestScore pts)!"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, shareText)
