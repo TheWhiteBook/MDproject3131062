@@ -1,5 +1,7 @@
 package com.example.krillclone
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -13,12 +15,17 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.sqrt
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
@@ -32,18 +39,29 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val hint: String
     )
 
-    // Teal & Orange Theme Palette
-    private val colorTealDark = Color.parseColor("#004D40")
-    private val colorTealPrimary = Color.parseColor("#00796B")
-    private val colorTealLight = Color.parseColor("#E0F2F1")
-    private val colorTealSoftBorder = Color.parseColor("#80CBC4")
+    private data class GameRecord(
+        val score: Int,
+        val maxScore: Int,
+        val exactCount: Int,
+        val totalQuestions: Int,
+        val timestamp: String
+    )
 
-    private val colorOrangePrimary = Color.parseColor("#EF6C00")
-    private val colorOrangeBright = Color.parseColor("#FF8F00")
-    private val colorOrangeLight = Color.parseColor("#FFF3E0")
+    // Bright & Happy Teal + Orange Palette
+    private val colorBgCanvas = Color.parseColor("#EBFDFB")
+    private val colorTealDark = Color.parseColor("#005B52")
+    private val colorTealPrimary = Color.parseColor("#009688")
+    private val colorTealBright = Color.parseColor("#26A69A")
+    private val colorTealLight = Color.parseColor("#D5F5F0")
+    private val colorTealSoftBorder = Color.parseColor("#4DB6AC")
 
-    private val colorTextDark = Color.parseColor("#102A27")
-    private val colorTextMuted = Color.parseColor("#4F6D6A")
+    private val colorOrangePrimary = Color.parseColor("#FF6D00")
+    private val colorOrangeBright = Color.parseColor("#FF9100")
+    private val colorOrangeSunny = Color.parseColor("#FFAB40")
+    private val colorOrangeLight = Color.parseColor("#FFF4E5")
+
+    private val colorTextDark = Color.parseColor("#0D2B28")
+    private val colorTextMuted = Color.parseColor("#3D6B66")
     private val colorWhite = Color.parseColor("#FFFFFF")
     private val colorCorrectGreen = Color.parseColor("#1B5E20")
     private val colorNearOrange = Color.parseColor("#E65100")
@@ -235,9 +253,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var bestScore = 0
     private var totalCorrectAnswers = 0
     private var gamesPlayed = 0
+    private var gameHistory: MutableList<GameRecord> = mutableListOf()
     private var isAnsweringLocked = false
 
-    // Dynamic UI references for live updates
+    // Dynamic UI references for live updates & popups
+    private var overlayLayer: FrameLayout? = null
     private var liveScoreText: TextView? = null
     private var questionCounterText: TextView? = null
     private var categoryBadgeText: TextView? = null
@@ -257,7 +277,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val targetScreen = intent.getStringExtra("target_screen") ?: "MENU"
         when (targetScreen) {
             "GAME" -> startNewGameSession()
-            "LEDGER" -> showLedgerScreen()
+            "SCORES", "LEDGER" -> showScoresScreen()
             else -> showMenuScreen()
         }
     }
@@ -301,7 +321,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         // No-op
     }
 
-    // --- SharedPreferences Persistence ---
+    // --- SharedPreferences Persistence & Past Game Log ---
     private fun prefs() = getSharedPreferences("KrillClonePrefs", Context.MODE_PRIVATE)
 
     private fun loadSavedStats() {
@@ -309,18 +329,53 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         bestScore = sp.getInt("best_score", 0)
         totalCorrectAnswers = sp.getInt("total_correct", 0)
         gamesPlayed = sp.getInt("games_played", 0)
+
+        val rawHistory = sp.getString("game_history", "") ?: ""
+        gameHistory = rawHistory.split(";")
+            .mapNotNull { entry ->
+                if (entry.isBlank()) return@mapNotNull null
+                val parts = entry.split("|")
+                if (parts.size < 5) return@mapNotNull null
+                val score = parts[0].toIntOrNull() ?: return@mapNotNull null
+                val maxScore = parts[1].toIntOrNull() ?: return@mapNotNull null
+                val exact = parts[2].toIntOrNull() ?: return@mapNotNull null
+                val totalQ = parts[3].toIntOrNull() ?: return@mapNotNull null
+                val time = parts[4]
+                GameRecord(score, maxScore, exact, totalQ, time)
+            }
+            .toMutableList()
     }
 
-    private fun saveGameResult(finalScore: Int, correctInRound: Int) {
+    private fun saveGameResult(finalScore: Int, correctInRound: Int, totalQuestions: Int) {
+        val maxScore = totalQuestions * 100
+        val stamp = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date())
+        val record = GameRecord(
+            score = finalScore,
+            maxScore = maxScore,
+            exactCount = correctInRound,
+            totalQuestions = totalQuestions,
+            timestamp = stamp
+        )
+
         gamesPlayed += 1
         totalCorrectAnswers += correctInRound
         if (finalScore > bestScore) {
             bestScore = finalScore
         }
+        gameHistory.add(0, record)
+        if (gameHistory.size > 30) {
+            gameHistory = gameHistory.take(30).toMutableList()
+        }
+
+        val serializedHistory = gameHistory.joinToString(";") { rec ->
+            "${rec.score}|${rec.maxScore}|${rec.exactCount}|${rec.totalQuestions}|${rec.timestamp}"
+        }
+
         prefs().edit()
             .putInt("best_score", bestScore)
             .putInt("total_correct", totalCorrectAnswers)
             .putInt("games_played", gamesPlayed)
+            .putString("game_history", serializedHistory)
             .apply()
     }
 
@@ -328,10 +383,12 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         bestScore = 0
         totalCorrectAnswers = 0
         gamesPlayed = 0
+        gameHistory.clear()
         prefs().edit()
             .putInt("best_score", 0)
             .putInt("total_correct", 0)
             .putInt("games_played", 0)
+            .putString("game_history", "")
             .apply()
     }
 
@@ -341,13 +398,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val root = createScreenContainer()
 
-        val heroCard = createCardLayout(colorTealDark, colorOrangeBright, dp(22))
+        val heroCard = createCardLayout(colorTealPrimary, colorOrangeBright, dp(22))
         val badge = TextView(this).apply {
-            text = "5 RANDOM PER ROUND"
-            setTextColor(colorOrangeLight)
+            text = "SUNNY TEAL & ORANGE TRIVIA"
+            setTextColor(colorWhite)
             textSize = 11f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(12), dp(5), dp(12), dp(5))
             background = createPillDrawable(colorOrangePrimary)
         }
         val title = TextView(this).apply {
@@ -355,25 +412,32 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(colorWhite)
             textSize = 28f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        val subtitle = TextView(this).apply {
+            text = "5 random questions per round • Shake device for a hint!"
+            setTextColor(colorTealLight)
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
         }
         heroCard.addView(badge)
         heroCard.addView(title)
+        heroCard.addView(subtitle)
         root.addView(heroCard)
 
-        val scoreCard = createCardLayout(colorTealLight, colorTealSoftBorder, dp(16))
+        val scoreCard = createCardLayout(colorOrangeLight, colorOrangeSunny, dp(18))
         val scoreTitle = TextView(this).apply {
-            text = "YOUR SCOREBOARD"
+            text = "TOP SCORE & STREAK"
             setTextColor(colorTealDark)
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
         }
         val scoreValue = TextView(this).apply {
-            text = "Best Score: $bestScore pts  |  Correct: $totalCorrectAnswers"
+            text = "Best: $bestScore pts  •  Exact: $totalCorrectAnswers  •  Rounds: $gamesPlayed"
             setTextColor(colorOrangePrimary)
-            textSize = 17f
+            textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(5), 0, 0)
         }
         scoreCard.addView(scoreTitle)
         scoreCard.addView(scoreValue)
@@ -388,18 +452,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(playBtn)
 
-        val ledgerBtn = createActionButton(
-            label = "SCORE LEDGER & STATS",
-            bgColor = colorTealPrimary,
+        val scoresTabBtn = createActionButton(
+            label = "SCORES (PAST GAMES LOG)",
+            bgColor = colorTealBright,
             textColor = colorWhite
         ).apply {
-            setOnClickListener { showLedgerScreen() }
+            setOnClickListener { showScoresScreen() }
         }
-        root.addView(ledgerBtn)
+        root.addView(scoresTabBtn)
 
         val shareBtn = createOutlinedButton(
             label = "SHARE BEST SCORE",
-            strokeColor = colorOrangePrimary,
+            strokeColor = colorOrangeBright,
             textColor = colorOrangePrimary,
             bgColor = colorOrangeLight
         ).apply {
@@ -409,9 +473,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val refreshBtn = createOutlinedButton(
             label = "RELAUNCH ACTIVITY",
-            strokeColor = colorTealPrimary,
+            strokeColor = colorTealSoftBorder,
             textColor = colorTealDark,
-            bgColor = colorWhite
+            bgColor = colorTealLight
         ).apply {
             setOnClickListener {
                 val explicitIntent = Intent(this@MainActivity, MainActivity::class.java).apply {
@@ -426,7 +490,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(wrapInScrollView(root))
     }
 
-    // --- Screen 2: Trivia Game (5 Random Questions, 10-100 Closeness Score) ---
+    // --- Screen 2: Trivia Game (5 Random Questions, Popping Score Badge) ---
     private fun startNewGameSession() {
         sessionQuestions = questionPool.shuffled().take(questionsPerRound)
         currentQuestionIndex = 0
@@ -455,8 +519,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(colorTealDark)
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
-            background = createCardDrawable(colorTealLight, colorTealSoftBorder, dp(10))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = createCardDrawable(colorTealLight, colorTealSoftBorder, dp(12))
+            setPadding(dp(14), dp(9), dp(14), dp(9))
             setOnClickListener { showMenuScreen() }
         }
 
@@ -466,7 +530,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
             background = createPillDrawable(colorOrangePrimary)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setPadding(dp(18), dp(9), dp(18), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -478,20 +542,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         topBar.addView(scorePill)
         root.addView(topBar)
 
-        val qCard = createCardLayout(colorWhite, colorTealPrimary, dp(18))
+        val qCard = createCardLayout(colorWhite, colorTealBright, dp(20))
 
         val counterTv = TextView(this).apply {
             textSize = 12f
-            setTextColor(colorTextMuted)
+            setTextColor(colorTealPrimary)
             setTypeface(typeface, Typeface.BOLD)
         }
         questionCounterText = counterTv
 
         val catBadge = TextView(this).apply {
             textSize = 11f
-            setTextColor(colorOrangePrimary)
+            setTextColor(colorWhite)
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(2), 0, dp(8))
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = createPillDrawable(colorOrangeBright)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6); bottomMargin = dp(8) }
         }
         categoryBadgeText = catBadge
 
@@ -514,13 +583,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 textSize = 15f
                 setTextColor(colorTextDark)
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                background = createCardDrawable(colorTealLight, colorTealSoftBorder, dp(12))
+                background = createCardDrawable(colorTealLight, colorTealSoftBorder, dp(14))
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(8) }
-                setOnClickListener { handleAnswerSelected(i) }
+                setOnClickListener { view -> handleAnswerSelected(i, view) }
             }
             createdButtons.add(btn)
             root.addView(btn)
@@ -531,7 +600,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             visibility = View.GONE
-            setPadding(dp(4), dp(12), dp(4), dp(4))
+            setPadding(dp(6), dp(12), dp(6), dp(4))
         }
         feedbackTextView = feedbackTv
         root.addView(feedbackTv)
@@ -563,7 +632,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         liveScoreText?.text = "SCORE: $currentScore"
         questionCounterText?.text = "QUESTION ${currentQuestionIndex + 1} OF ${sessionQuestions.size}"
-        categoryBadgeText?.text = "CATEGORY: ${q.category.uppercase()}"
+        categoryBadgeText?.text = q.category.uppercase()
         questionTextView?.text = q.question
 
         feedbackTextView?.visibility = View.GONE
@@ -578,11 +647,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             btn.isEnabled = true
             btn.text = q.options.getOrElse(idx) { "" }
             btn.setTextColor(colorTextDark)
-            btn.background = createCardDrawable(colorTealLight, colorTealSoftBorder, dp(12))
+            btn.background = createCardDrawable(colorTealLight, colorTealSoftBorder, dp(14))
         }
     }
 
-    private fun handleAnswerSelected(selectedIndex: Int) {
+    private fun handleAnswerSelected(selectedIndex: Int, anchorView: View) {
         if (isAnsweringLocked) return
         isAnsweringLocked = true
 
@@ -596,11 +665,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             roundCorrectCount += 1
         }
         liveScoreText?.text = "SCORE: $currentScore"
+        animateScorePill()
+        spawnPopupNumber(earnedPoints, anchorView, isExact)
 
         optionButtons.forEach { it.isEnabled = false }
 
         optionButtons[q.correctIndex].background =
-            createCardDrawable(Color.parseColor("#E8F5E9"), colorCorrectGreen, dp(12))
+            createCardDrawable(Color.parseColor("#E8F5E9"), colorCorrectGreen, dp(14))
         optionButtons[q.correctIndex].setTextColor(colorCorrectGreen)
 
         if (isExact) {
@@ -612,7 +683,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val highlightFg = if (isClose) colorNearOrange else colorWrongRed
 
             optionButtons[selectedIndex].background =
-                createCardDrawable(highlightBg, highlightFg, dp(12))
+                createCardDrawable(highlightBg, highlightFg, dp(14))
             optionButtons[selectedIndex].setTextColor(highlightFg)
 
             val closenessLabel = when {
@@ -629,15 +700,100 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         nextButton?.visibility = View.VISIBLE
     }
 
+    private fun animateScorePill() {
+        val badge = liveScoreText ?: return
+        val scaleX = ObjectAnimator.ofFloat(badge, View.SCALE_X, 1f, 1.22f, 1f)
+        val scaleY = ObjectAnimator.ofFloat(badge, View.SCALE_Y, 1f, 1.22f, 1f)
+        AnimatorSet().apply {
+            playTogether(scaleX, scaleY)
+            duration = 320L
+            interpolator = OvershootInterpolator()
+            start()
+        }
+    }
+
+    private fun spawnPopupNumber(points: Int, anchorView: View, isExact: Boolean) {
+        val layer = overlayLayer ?: return
+
+        val popup = TextView(this).apply {
+            text = "+$points"
+            textSize = 26f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (isExact) colorWhite else colorOrangeLight)
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            background = createPillDrawable(
+                if (isExact) colorTealPrimary else colorOrangePrimary
+            )
+            elevation = dp(12).toFloat()
+        }
+
+        val layerLoc = IntArray(2)
+        val viewLoc = IntArray(2)
+        layer.getLocationInWindow(layerLoc)
+        anchorView.getLocationInWindow(viewLoc)
+
+        val centerX = (viewLoc[0] - layerLoc[0]) + (anchorView.width / 2f)
+        val startY = (viewLoc[1] - layerLoc[1]) + (anchorView.height / 4f)
+
+        layer.addView(
+            popup,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        popup.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        popup.x = centerX - (popup.measuredWidth / 2f)
+        popup.y = startY
+        popup.scaleX = 0.3f
+        popup.scaleY = 0.3f
+        popup.alpha = 0f
+
+        val popInX = ObjectAnimator.ofFloat(popup, View.SCALE_X, 0.3f, 1.25f, 1.0f).apply {
+            duration = 280L
+            interpolator = OvershootInterpolator()
+        }
+        val popInY = ObjectAnimator.ofFloat(popup, View.SCALE_Y, 0.3f, 1.25f, 1.0f).apply {
+            duration = 280L
+            interpolator = OvershootInterpolator()
+        }
+        val fadeIn = ObjectAnimator.ofFloat(popup, View.ALPHA, 0f, 1f).apply {
+            duration = 140L
+        }
+        val floatUp = ObjectAnimator.ofFloat(popup, View.TRANSLATION_Y, 0f, -dp(68).toFloat()).apply {
+            duration = 820L
+        }
+        val fadeOut = ObjectAnimator.ofFloat(popup, View.ALPHA, 1f, 0f).apply {
+            startDelay = 420L
+            duration = 400L
+        }
+
+        val animSet = AnimatorSet().apply {
+            playTogether(popInX, popInY, fadeIn, floatUp, fadeOut)
+        }
+        animSet.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                layer.removeView(popup)
+            }
+        })
+        animSet.start()
+    }
+
+    // --- Screen 3: Round Summary ---
     private fun showRoundSummaryScreen() {
         clearDynamicViews()
 
-        val maxPossibleScore = sessionQuestions.size * 100
-        saveGameResult(currentScore, roundCorrectCount)
+        val totalQ = sessionQuestions.size
+        val maxPossibleScore = totalQ * 100
+        saveGameResult(currentScore, roundCorrectCount, totalQ)
 
         val root = createScreenContainer()
 
-        val summaryCard = createCardLayout(colorTealDark, colorOrangeBright, dp(22))
+        val summaryCard = createCardLayout(colorTealPrimary, colorOrangeBright, dp(22))
         val header = TextView(this).apply {
             text = "ROUND COMPLETE!"
             setTextColor(colorOrangeLight)
@@ -652,9 +808,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setPadding(0, dp(6), 0, dp(4))
         }
         val detailTv = TextView(this).apply {
-            text = "Exact: $roundCorrectCount of ${sessionQuestions.size} - Best: $bestScore pts"
+            text = "Exact: $roundCorrectCount of $totalQ  •  Best: $bestScore pts"
             setTextColor(colorTealLight)
             textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
         }
         summaryCard.addView(header)
         summaryCard.addView(finalScoreTv)
@@ -670,9 +827,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(playAgainBtn)
 
+        val scoresBtn = createActionButton(
+            label = "VIEW SCORES LOG",
+            bgColor = colorTealBright,
+            textColor = colorWhite
+        ).apply {
+            setOnClickListener { showScoresScreen() }
+        }
+        root.addView(scoresBtn)
+
         val shareBtn = createActionButton(
             label = "SHARE SCORE",
-            bgColor = colorTealPrimary,
+            bgColor = colorOrangeBright,
             textColor = colorWhite
         ).apply {
             setOnClickListener { shareScoreImplicitIntent(currentScore) }
@@ -681,7 +847,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val menuBtn = createOutlinedButton(
             label = "BACK TO MAIN MENU",
-            strokeColor = colorTealPrimary,
+            strokeColor = colorTealSoftBorder,
             textColor = colorTealDark,
             bgColor = colorTealLight
         ).apply {
@@ -692,15 +858,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(wrapInScrollView(root))
     }
 
-    // --- Screen 3: Score Ledger ---
-    private fun showLedgerScreen() {
+    // --- Screen 4: Scores Tab & Past Games Log ---
+    private fun showScoresScreen() {
         clearDynamicViews()
         loadSavedStats()
 
         val root = createScreenContainer()
 
         val titleTv = TextView(this).apply {
-            text = "SCORE LEDGER"
+            text = "SCORES & PAST GAMES"
             setTextColor(colorTealDark)
             textSize = 24f
             setTypeface(typeface, Typeface.BOLD)
@@ -711,7 +877,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
         root.addView(titleTv)
 
-        val ledgerCard = createCardLayout(colorTealLight, colorTealPrimary, dp(18))
+        val summaryCard = createCardLayout(colorOrangeLight, colorOrangeBright, dp(18))
         val rows = listOf(
             "All-Time Best Score" to "$bestScore points",
             "Total Exact Answers" to "$totalCorrectAnswers",
@@ -726,20 +892,73 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 setTypeface(typeface, if (index == 0) Typeface.BOLD else Typeface.NORMAL)
                 setPadding(0, if (index == 0) 0 else dp(8), 0, 0)
             }
-            ledgerCard.addView(rowView)
+            summaryCard.addView(rowView)
         }
-        root.addView(ledgerCard)
+        root.addView(summaryCard)
+
+        val logHeader = TextView(this).apply {
+            text = "PAST GAMES LOG"
+            setTextColor(colorTealPrimary)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4); bottomMargin = dp(8) }
+        }
+        root.addView(logHeader)
+
+        if (gameHistory.isEmpty()) {
+            val emptyCard = createCardLayout(colorTealLight, colorTealSoftBorder, dp(16))
+            val emptyTv = TextView(this).apply {
+                text = "No completed games yet. Tap Play Trivia to log your first score!"
+                setTextColor(colorTextMuted)
+                textSize = 14f
+            }
+            emptyCard.addView(emptyTv)
+            root.addView(emptyCard)
+        } else {
+            gameHistory.forEachIndexed { idx, record ->
+                val isEven = idx % 2 == 0
+                val cardBg = if (isEven) colorTealLight else colorOrangeLight
+                val cardBorder = if (isEven) colorTealBright else colorOrangeSunny
+                val itemCard = createCardLayout(cardBg, cardBorder, dp(14)).apply {
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(10) }
+                }
+
+                val topLine = TextView(this).apply {
+                    text = "#${gameHistory.size - idx}  •  ${record.score} / ${record.maxScore} pts"
+                    setTextColor(if (isEven) colorTealDark else colorOrangePrimary)
+                    textSize = 16f
+                    setTypeface(typeface, Typeface.BOLD)
+                }
+                val bottomLine = TextView(this).apply {
+                    text = "Exact: ${record.exactCount}/${record.totalQuestions}  •  ${record.timestamp}"
+                    setTextColor(colorTextMuted)
+                    textSize = 13f
+                    setPadding(0, dp(3), 0, 0)
+                }
+
+                itemCard.addView(topLine)
+                itemCard.addView(bottomLine)
+                root.addView(itemCard)
+            }
+        }
 
         val resetBtn = createOutlinedButton(
-            label = "RESET SAVED SCORE",
+            label = "RESET SAVED SCORES",
             strokeColor = colorWrongRed,
             textColor = colorWrongRed,
             bgColor = Color.parseColor("#FFEBEE")
         ).apply {
             setOnClickListener {
                 resetSavedStats()
-                showLedgerScreen()
-                Toast.makeText(this@MainActivity, "Score ledger reset", Toast.LENGTH_SHORT).show()
+                showScoresScreen()
+                Toast.makeText(this@MainActivity, "Scores log cleared", Toast.LENGTH_SHORT).show()
             }
         }
         root.addView(resetBtn)
@@ -769,6 +988,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     // --- View & Styling Helpers ---
     private fun clearDynamicViews() {
+        overlayLayer = null
         liveScoreText = null
         questionCounterText = null
         categoryBadgeText = null
@@ -778,12 +998,27 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         nextButton = null
     }
 
-    private fun wrapInScrollView(content: View): ScrollView {
-        return ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#F4FAF9"))
+    private fun wrapInScrollView(content: View): FrameLayout {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(colorBgCanvas)
             isFillViewport = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             addView(content)
         }
+
+        val layer = FrameLayout(this).apply {
+            setBackgroundColor(colorBgCanvas)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            addView(scroll)
+        }
+        overlayLayer = layer
+        return layer
     }
 
     private fun createScreenContainer(): LinearLayout {
@@ -815,7 +1050,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(textColor)
             textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
-            background = createCardDrawable(bgColor, bgColor, dp(12))
+            background = createCardDrawable(bgColor, bgColor, dp(14))
             setPadding(dp(16), dp(14), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -835,7 +1070,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             setTextColor(textColor)
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
-            background = createCardDrawable(bgColor, strokeColor, dp(12))
+            background = createCardDrawable(bgColor, strokeColor, dp(14))
             setPadding(dp(16), dp(13), dp(16), dp(13))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
